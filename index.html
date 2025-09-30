@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ファシリテーター抽選ルーレット</title>
+<style>
+  :root{--bg:#0b1020;--panel:#11182d;--accent:#5eead4;--muted:#93a3b8;--text:#e6eefc}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial; background:linear-gradient(180deg,#0b1020,#0d1330); color:var(--text)}
+  header{padding:18px 22px; border-bottom:1px solid #223; display:flex; align-items:center; gap:12px}
+  header h1{font-size:18px; margin:0; font-weight:700}
+  header .badge{font-size:12px;color:#0b1020; background:var(--accent); padding:4px 8px; border-radius:999px}
+  .wrap{display:grid; grid-template-columns: 480px 1fr; gap:20px; padding:20px; max-width:1280px; margin:0 auto}
+  .card{background:var(--panel); border:1px solid #223; border-radius:16px; padding:16px; box-shadow:0 10px 30px rgba(0,0,0,.25)}
+  .card h2{margin:0 0 10px 0; font-size:16px}
+  label{display:block; font-size:12px; color:var(--muted); margin:8px 0 4px}
+  textarea, input[type="text"], .pill{width:100%; padding:10px 12px; border-radius:12px; border:1px solid #2a375a; background:#0f1530; color:var(--text)}
+  textarea{min-height:110px; resize:vertical}
+  .row{display:flex; gap:8px; align-items:center}
+  .row.wrap{flex-wrap:wrap}
+  button{appearance:none; cursor:pointer; border:1px solid #2a375a; background:#131a3a; color:var(--text); padding:10px 14px; border-radius:12px; font-weight:600}
+  button.primary{background:linear-gradient(180deg,#1d2a70,#2b63ff); border-color:#2b63ff}
+  button.ghost{background:transparent}
+  button:disabled{opacity:.5; cursor:not-allowed}
+  .options{display:grid; grid-template-columns:1fr 1fr; gap:8px}
+  .switch{display:flex; align-items:center; gap:10px; padding:8px 10px; border:1px solid #2a375a; border-radius:12px}
+  .switch input{scale:1.3}
+  .meta{font-size:12px; color:var(--muted)}
+  #wheelWrap{position:relative; display:grid; place-items:center}
+  #pointer{position:absolute; top:6px; width:0; height:0; border-left:14px solid transparent; border-right:14px solid transparent; border-top:24px solid #ffed4a; filter:drop-shadow(0 3px 3px rgba(0,0,0,.6))}
+  canvas{max-width:720px; width:100%; aspect-ratio:1/1; display:block}
+  .winner{font-size:28px; text-align:center; margin-top:10px; font-weight:800; letter-spacing:.02em}
+  .history{display:flex; gap:8px; flex-wrap:wrap}
+  .chip{border:1px solid #2a375a; background:#0f1530; color:#cfe1ff; padding:6px 10px; border-radius:999px; font-size:12px}
+  .toast{position:fixed; inset:auto 20px 20px auto; background:#0f1530; border:1px solid #2b63ff; color:#dff; padding:10px 12px; border-radius:12px; opacity:0; transform:translateY(10px); transition:.3s}
+  .toast.show{opacity:1; transform:none}
+  .hint{font-size:12px; color:#b7c3da}
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:12px}
+  .exlist{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; max-height:210px; overflow:auto; border:1px solid #2a375a; border-radius:12px; padding:8px; background:#0f1530}
+  .exlist label{display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid #1f2a4a; border-radius:10px; font-size:13px}
+  details.diag summary{cursor:pointer}
+  pre.diag{white-space:pre-wrap; background:#0f1530; border:1px solid #2a375a; padding:8px; border-radius:12px; max-height:260px; overflow:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>ファシリテーター抽選ルーレット</h1>
+  <span class="badge">CSV / 任意除外 / 直近2回除外 / ドラマ演出</span>
+</header>
+
+<div class="wrap">
+  <!-- LEFT: Controls -->
+  <section class="card">
+    <h2>名簿の読み込み・編集</h2>
+    <div class="row wrap" style="margin-bottom:8px">
+      <input type="file" id="csvFile" accept=".csv" class="pill" />
+      <button id="btnLoadSample" title="サンプルの名簿を読み込み">サンプル読込</button>
+      <button id="btnExportCsv" class="ghost" title="現在の名簿をCSV保存">CSV書出し</button>
+    </div>
+    <label for="names">CSV貼付け/編集（1行1名、カンマ区切りは1列目のみ使用）</label>
+    <textarea id="names" placeholder="例\n山田 太郎\n佐藤 花子\n田中 一郎\n…"></textarea>
+    <div class="options" style="margin-top:10px">
+      <div class="switch"><input type="checkbox" id="excludeLastTwo" checked><label for="excludeLastTwo">直近2回の担当者を除外</label></div>
+      <div class="switch"><input type="checkbox" id="dramaMode" checked><label for="dramaMode">ドラマ演出（寸止め→ズレる）</label></div>
+    </div>
+
+    <h2 style="margin-top:14px">除外する人を選択（任意）</h2>
+    <div id="excludeList" class="exlist"></div>
+    <div class="row" style="margin-top:6px">
+      <button id="btnExcludeAll" class="ghost">全選択</button>
+      <button id="btnExcludeNone" class="ghost">全解除</button>
+    </div>
+
+    <div class="row" style="margin-top:12px">
+      <button id="btnSpin" class="primary">▶ まわす</button>
+      <button id="btnResetHistory" class="ghost">履歴リセット</button>
+    </div>
+    <p class="meta" style="margin-top:8px">履歴・任意除外はブラウザのローカル保存（共有されません）。</p>
+
+    <details class="diag" style="margin-top:12px">
+      <summary>診断（行区切り・角度整合テスト）</summary>
+      <div class="row" style="margin:8px 0"><button id="btnRunDiag">テスト実行</button></div>
+      <pre id="diagOut" class="diag">未実行</pre>
+    </details>
+  </section>
+
+  <!-- RIGHT: Wheel & Status -->
+  <section class="card">
+    <div id="wheelWrap">
+      <div id="pointer"></div>
+      <canvas id="wheel" width="900" height="900" aria-label="抽選ルーレット"></canvas>
+    </div>
+    <div class="grid2" style="margin-top:12px">
+      <div>
+        <h2>今回の当選</h2>
+        <div id="winner" class="winner">—</div>
+      </div>
+      <div>
+        <h2>直近の担当（自動除外対象）</h2>
+        <div id="recent" class="history"></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="toast" class="toast">CSV読込完了</div>
+
+<script>
+(function(){
+  'use strict';
+  // --- State ---
+  const $ = s=>document.querySelector(s);
+  const namesTA = $('#names');
+  const wheel = $('#wheel');
+  const ctx = wheel.getContext('2d');
+  const toast = $('#toast');
+  const excludeLastTwoCB = $('#excludeLastTwo');
+  const dramaCB = $('#dramaMode');
+  const winnerEl = $('#winner');
+  const recentEl = $('#recent');
+  const excludeListEl = $('#excludeList');
+  const diagOut = $('#diagOut');
+  const LS_HISTORY = 'facilitatorHistory_v1';
+  const LS_MANUAL_EX = 'facilitatorManualEx_v1';
+  const TWO_PI = Math.PI*2;
+  const POINTER_ANGLE = -Math.PI/2; // fixed pointer at 12 o'clock
+
+  let history = loadHistory();
+  let manualExSet = loadManualEx();
+  updateRecent();
+
+  // --- Utils ---
+  function splitLines(text){
+    // robust: handles \r\n, \n, or \r
+    return text.split(/(?:\r\n|\n|\r)/);
+  }
+  function normalizeNamesFromText(text){
+    // ヘッダー候補（両端の " を許容、全角含む）を除外
+    const headerRe = /^\s*(?:"?(?:name|full\s*name|名前|氏名)"?)\s*$/i;
+    return splitLines(text)
+      .map(l=>l.trim())
+      .filter(Boolean)
+      .map(l=> l.split(',')[0].trim())
+      .filter(v=> v && !headerRe.test(v));
+  }
+  function clampAngle(a){
+    a %= TWO_PI; if(a<0) a += TWO_PI; return a;
+  }
+
+  // --- CSV Load/Save ---
+  $('#csvFile').addEventListener('change', async (e)=>{
+    const f = e.target.files[0]; if(!f) return;
+    const text = await f.text();
+    const names = normalizeNamesFromText(text);
+    namesTA.value = names.join('\n');
+    ping('CSV読込完了');
+    rebuildExcludeList();
+    drawWheel();
+  });
+
+  $('#btnExportCsv').addEventListener('click', ()=>{
+    const csv = getNames().map(n=>`${n}`).join('\n');
+    const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'members.csv';
+    a.click();
+  });
+
+  $('#btnLoadSample').addEventListener('click', ()=>{
+    namesTA.value = ['山田 太郎','佐藤 花子','田中 一郎','鈴木 次郎','高橋 三郎','伊藤 四季','渡辺 春菜','小林 夏海','中村 秋人','加藤 冬馬'].join('\n');
+    rebuildExcludeList();
+    drawWheel();
+  });
+
+  namesTA.addEventListener('input', ()=>{ rebuildExcludeList(); drawWheel(); });
+
+  // --- Exclude List UI ---
+  function rebuildExcludeList(){
+    const names = getNames();
+    excludeListEl.innerHTML='';
+    names.forEach(name=>{
+      const id = 'ex_'+ btoa(unescape(encodeURIComponent(name))).replace(/=+/g,'');
+      const label = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type='checkbox'; cb.id=id; cb.checked = manualExSet.has(name);
+      cb.addEventListener('change', ()=>{ cb.checked ? manualExSet.add(name) : manualExSet.delete(name); saveManualEx(); });
+      const span = document.createElement('span'); span.textContent=name;
+      label.appendChild(cb); label.appendChild(span);
+      excludeListEl.appendChild(label);
+    });
+  }
+  $('#btnExcludeAll').addEventListener('click', ()=>{ getNames().forEach(n=>manualExSet.add(n)); saveManualEx(); rebuildExcludeList(); });
+  $('#btnExcludeNone').addEventListener('click', ()=>{ manualExSet.clear(); saveManualEx(); rebuildExcludeList(); });
+
+  function loadManualEx(){ try{ return new Set(JSON.parse(localStorage.getItem(LS_MANUAL_EX)||'[]')); }catch(e){ return new Set(); } }
+  function saveManualEx(){ localStorage.setItem(LS_MANUAL_EX, JSON.stringify([...manualExSet])); }
+
+  // --- Wheel Drawing ---
+  function getNames(){ return normalizeNamesFromText(namesTA.value); }
+
+  function drawWheel(angle=0){
+    const names = getNames();
+    const N = Math.max(names.length, 1);
+    const r = wheel.width/2; ctx.clearRect(0,0,wheel.width,wheel.height);
+    ctx.save(); ctx.translate(r, r); ctx.rotate(angle); // angle is wheel rotation; pointer is fixed at 12 o'clock
+    const seg = TWO_PI/N;
+    for(let i=0;i<N;i++){
+      const hue = (i*360/N)|0;
+      ctx.beginPath(); ctx.moveTo(0,0);
+      ctx.arc(0,0,r, i*seg, (i+1)*seg); ctx.closePath();
+      ctx.fillStyle = `hsl(${hue},70%,${N>30? 45: 55}%)`; ctx.fill();
+      ctx.save(); ctx.rotate(i*seg + seg/2);
+      ctx.textAlign='right'; ctx.fillStyle='#fff'; ctx.font = `${Math.max(16, Math.min(36, (r*0.12)))}px sans-serif`;
+      ctx.fillText(names[i]||'—', r-18, 8);
+      ctx.restore();
+    }
+    ctx.beginPath(); ctx.arc(0,0,r*0.08,0,TWO_PI); ctx.fillStyle='#0b1020'; ctx.fill();
+    ctx.restore();
+  }
+
+  drawWheel(); rebuildExcludeList();
+
+  // --- History ---
+  function loadHistory(){ try{ return JSON.parse(localStorage.getItem(LS_HISTORY)||'[]'); }catch(e){ return []; } }
+  function saveHistory(){ localStorage.setItem(LS_HISTORY, JSON.stringify(history)); }
+  function updateRecent(){
+    recentEl.innerHTML='';
+    const lastTwo = history.slice(-2).reverse();
+    lastTwo.forEach(h=>{
+      const d = new Date(h.time);
+      const chip = document.createElement('span'); chip.className='chip';
+      chip.textContent = `${h.name}（${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}）`;
+      recentEl.appendChild(chip);
+    });
+  }
+  $('#btnResetHistory').addEventListener('click', ()=>{
+    if(confirm('履歴を削除します。よろしいですか？')){ history = []; saveHistory(); updateRecent(); winnerEl.textContent='—'; }
+  });
+
+  // --- Spin Logic ---
+  let spinning = false; let currentAngle = 0;
+
+  // Given wheel rotation `angle`, return index under the fixed pointer (12 o'clock)
+  function angleToIndex(angle){
+    const names = getNames(); const N = Math.max(names.length,1); const seg = TWO_PI/N;
+    const pointerLocal = clampAngle((POINTER_ANGLE) - clampAngle(angle));
+    const i = Math.floor(clampAngle(pointerLocal + seg/2) / seg);
+    return i;
+  }
+
+  function pickCandidate(){
+    const names = getNames(); if(names.length===0) return null;
+    const autoEx = excludeLastTwoCB.checked ? new Set(history.slice(-2).map(h=>h.name)) : new Set();
+    const allEx = new Set([...autoEx, ...manualExSet]);
+    const pool = names.filter(n=>!allEx.has(n)); if(pool.length===0){ return null; }
+    const pick = pool[(Math.random()*pool.length)|0]; return {pick, pool};
+  }
+
+  $('#btnSpin').addEventListener('click', ()=>{
+    if(spinning) return; const names = getNames();
+    if(names.length < 2){ alert('2名以上を入力してください'); return; }
+    const choice = pickCandidate();
+    if(!choice){ alert('除外により候補がいません。履歴や任意除外を見直してください。'); return; }
+    spinToWinner(choice.pick, {drama: dramaCB.checked});
+  });
+
+  function nameToIndex(target){ return getNames().findIndex(n=>n===target); }
+
+  function spinToWinner(targetName, opts){
+    const names = getNames(); const N = names.length; if(N===0) return;
+    const seg = TWO_PI/N; const idx = nameToIndex(targetName);
+    if(idx<0){ alert('候補者が名簿に見つかりません'); return; }
+
+    const centerOfIdx = (idx*seg) + seg/2;
+    const targetAngle = clampAngle((POINTER_ANGLE) - centerOfIdx);
+
+    spinning = true; $('#btnSpin').disabled = true;
+
+    const baseSpins = 4 + Math.floor(Math.random()*3); // 4-6周
+    const finalStop = currentAngle + baseSpins*TWO_PI + targetAngle;
+
+    const dramaEnabled = !!opts?.drama;
+    const prevIdx = (idx-1+N)%N;
+    const prevCenter = (prevIdx*seg) + seg/2;
+    const prevTarget = clampAngle((POINTER_ANGLE) - prevCenter);
+
+    if(dramaEnabled){
+      const nearOffset = seg*0.08 + Math.random()*seg*0.08; // a bit before center
+      const phase1Stop = currentAngle + (baseSpins-0.2)*TWO_PI + clampAngle(prevTarget + nearOffset);
+      const phase1Dur = 3600 + Math.random()*600; // 3.6-4.2s
+      animateTo(currentAngle, phase1Stop, phase1Dur, 'easeOutCubic', ()=>{
+        showHint('あっ…そこで止まる!?');
+        const phase2Dur = 1400 + Math.random()*400; // 1.4-1.8s
+        const phase2Stop = finalStop; // lands perfectly on target
+        setTimeout(()=>{ showHint('……からの→ もうひと回り！'); animateTo(phase1Stop, phase2Stop, phase2Dur, 'easeOutQuad', finishSpin); }, 200);
+      });
+    } else {
+      const dur = 5200 + Math.random()*1200; animateTo(currentAngle, finalStop, dur, 'easeOutCubic', finishSpin);
+    }
+
+    function finishSpin(){
+      currentAngle = clampAngle(finalStop); spinning = false; $('#btnSpin').disabled = false;
+      const idxVis = angleToIndex(currentAngle); const namesNow = getNames();
+      const nameByAngle = namesNow[idxVis] ?? targetName;
+      winnerEl.textContent = nameByAngle;
+      history.push({name:nameByAngle, time: Date.now()}); saveHistory(); updateRecent();
+      confettiBurst();
+    }
+  }
+
+  function animateTo(from, to, duration, easingName, onDone){
+    const ease = (t)=>{ switch(easingName){ case 'easeOutQuad': return 1 - (1-t)*(1-t); case 'easeOutCubic': default: return 1 - Math.pow(1 - t, 3);} };
+    const start = performance.now();
+    const tick = (now)=>{ const t = Math.min(1, (now - start)/duration); const a = from + ease(t)*(to - from); drawWheel(clampAngle(a)); if(t<1) requestAnimationFrame(tick); else onDone&&onDone(); };
+    requestAnimationFrame(tick);
+  }
+
+  // --- Diagnostics (tests) ---
+  $('#btnRunDiag').addEventListener('click', ()=>{
+    const tests = [
+      {name:'LF (\\n)', input:'A\nB\nC', want:['A','B','C']},
+      {name:'CRLF (\\r\\n)', input:'A\r\nB\r\nC', want:['A','B','C']},
+      {name:'CR (\\r)', input:'A\rB\rC', want:['A','B','C']},
+      {name:'空行と空白を除去', input:' A , x\n  \n B ', want:['A','B']},
+      {name:'空文字', input:'', want:[]},
+      {name:'ヘッダー除外(name)', input:'name\nA\nB', want:['A','B']},
+      {name:'末尾改行を許容', input:'A\nB\n', want:['A','B']},
+      {name:'カンマ以降無視', input:'A,Dept\nB,Team', want:['A','B']},
+      // angle-index roundtrip tests
+      {name:'angleToIndex roundtrip (10 names)', input:null, want:'roundtrip'}
+    ];
+    let out = []; let pass=0, fail=0;
+
+    for(const t of tests){
+      if(t.want==='roundtrip'){
+        const backup = namesTA.value;
+        namesTA.value = ['山田 太郎','佐藤 花子','田中 一郎','鈴木 次郎','高橋 三郎','伊藤 四季','渡辺 春菜','小林 夏海','中村 秋人','加藤 冬馬'].join('\n');
+        const names = getNames(); const N = names.length; const seg = TWO_PI/N;
+        let okAll = true; let detail=[];
+        for(let i=0;i<N;i++){
+          const center = i*seg + seg/2;
+          const targetAngle = clampAngle(POINTER_ANGLE - center);
+          const idxVis = angleToIndex(targetAngle);
+          const ok = (idxVis===i);
+          okAll = okAll && ok;
+          detail.push(`i=${i} -> angle=${targetAngle.toFixed(4)} -> idxVis=${idxVis} ${ok?'OK':'NG'}`);
+        }
+        namesTA.value = backup; // restore
+        okAll?pass++:fail++;
+        out.push(`${okAll?'✅':'❌'} ${t.name}\n  `+detail.join('\n  '));
+      } else {
+        const got = normalizeNamesFromText(t.input);
+        const ok = JSON.stringify(got)===JSON.stringify(t.want);
+        ok?pass++:fail++;
+        out.push(`${ok?'✅':'❌'} ${t.name}\n  input: ${JSON.stringify(t.input)}\n  got:   ${JSON.stringify(got)}\n  want:  ${JSON.stringify(t.want)}`);
+      }
+    }
+    diagOut.textContent = `結果: ${pass} passed, ${fail} failed\n\n`+out.join('\n\n');
+  });
+
+  // --- UI helpers ---
+  let hintTimer=null; function showHint(text){
+    clearTimeout(hintTimer); const el = document.createElement('div');
+    el.className='hint'; el.textContent=text; document.body.appendChild(el);
+    Object.assign(el.style,{position:'fixed', left:'20px', bottom:'20px', background:'#0f1530', border:'1px solid #2a375a', padding:'8px 10px', borderRadius:'10px', opacity:'0', transform:'translateY(8px)', transition:'.25s'});
+    requestAnimationFrame(()=>{ el.style.opacity='1'; el.style.transform='none'; });
+    hintTimer=setTimeout(()=>{ el.style.opacity='0'; el.style.transform='translateY(8px)'; setTimeout(()=>el.remove(),300); }, 1400);
+  }
+  function ping(msg){ toast.textContent=msg; toast.classList.add('show'); setTimeout(()=>toast.classList.remove('show'),1400); }
+
+  // --- Confetti ---
+  function confettiBurst(){
+    const particles = []; const n=120; const box = wheel.getBoundingClientRect();
+    for(let i=0;i<n;i++){
+      const s = document.createElement('div'); s.style.position='fixed'; s.style.width='6px'; s.style.height='10px';
+      s.style.left = (box.left + box.width/2 + (Math.random()*40-20))+'px';
+      s.style.top = (box.top + 40)+'px';
+      s.style.background = `hsl(${(i*7)%360},90%,60%)`; s.style.transform=`rotate(${Math.random()*360}deg)`;
+      s.style.borderRadius='2px'; s.style.pointerEvents='none'; s.style.zIndex=9999;
+      document.body.appendChild(s);
+      const vx = (Math.random()-0.5)*6; const vy = (Math.random()*-8-4); const g = 0.22 + Math.random()*0.05;
+      particles.push({el:s, x:parseFloat(s.style.left), y:parseFloat(s.style.top), vx, vy, g, a:1});
+    }
+    const start = performance.now();
+    const step = (now)=>{
+      const t = Math.min(1, (now - start)/2200);
+      for(const p of particles){ p.vy += p.g; p.x += p.vx; p.y += p.vy; p.a -= 0.007; p.el.style.left=p.x+'px'; p.el.style.top=p.y+'px'; p.el.style.opacity=p.a; p.el.style.transform+=' rotate(3deg)'; }
+      if(t<1) requestAnimationFrame(step); else particles.forEach(p=>p.el.remove());
+    };
+    requestAnimationFrame(step);
+  }
+
+  // Initial sample for quick try
+  if(getNames().length===0){ $('#btnLoadSample').click(); }
+})();
+</script>
+</body>
+</html>
